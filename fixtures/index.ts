@@ -1,5 +1,10 @@
-import { test as base } from '@playwright/test';
+import { test as base, type Page } from '@playwright/test';
 import { env, isPlaywrightDebugMode } from '../config/env';
+import { AuthHelper } from '../api/helpers/auth.helper';
+import { UsersClient, type CreateUserPayload } from '../api/clients/example.client';
+import { buildLoginCredentials, buildUserPayload, type LoginCredentials } from '../data/builders/example.builder';
+import { SHOPFLOW_USERS } from '../data/shopflow/shopflow-users.data';
+import { LoginPage } from '../pages/shopflow/login.page';
 import { logger } from '../utils/logger';
 import {
   readReadySharedBrowser,
@@ -26,7 +31,23 @@ function sharedBrowserFailureMessage(sharedBrowser: ReadySharedBrowserState, ver
   return `Shared ${sharedBrowser.browserName} browser "${sharedBrowser.key}" (server pid ${sharedBrowser.serverPid}) is ${verdict}`;
 }
 
+interface TestData {
+  user: CreateUserPayload;
+  loginCredentials: LoginCredentials;
+}
+
+interface TestFixtures {
+  /** A page already logged into ShopFlow as the standard user, on the products page. */
+  authenticatedPage: Page;
+  /** Typed API client for the example "users" resource, pre-wired with auth. Needs the API_* variables. */
+  exampleClient: UsersClient;
+  /** Faker-backed synthetic test data, new for every test: specs never inline raw literals. */
+  testData: TestData;
+}
+
 interface WorkerFixtures {
+  /** Authenticates once per worker and caches the bearer token. Needs the API_* variables. */
+  authToken: string;
   /**
    * This worker's view of its engine's single shared browser, read from the
    * state file written by `setup_<engine>` (see the execution-model note on
@@ -52,7 +73,7 @@ interface WorkerFixtures {
  * fixtures, closed when the test ends. Specs that import `@playwright/test`
  * directly bypass this and use a per-worker browser.
  */
-export const test = base.extend<object, WorkerFixtures>({
+export const test = base.extend<TestFixtures, WorkerFixtures>({
   // Lazy: only instantiated through `connectOptions` -> `browser`, i.e. by tests that use a browser.
 
   sharedBrowser: [
@@ -105,6 +126,32 @@ export const test = base.extend<object, WorkerFixtures>({
     if (attribution !== undefined) {
       throw new SharedBrowserError(`${attribution} during this test`);
     }
+  },
+
+  authToken: [
+    async ({ playwright }, use) => {
+      const requestContext = await playwright.request.newContext();
+      const token = await new AuthHelper(requestContext).getAuthToken();
+      await use(token);
+      await requestContext.dispose();
+    },
+    { scope: 'worker' },
+  ],
+
+  exampleClient: async ({ request, authToken }, use) => {
+    await use(new UsersClient(request, authToken));
+  },
+
+  authenticatedPage: async ({ page }, use) => {
+    const loginPage = new LoginPage(page);
+    await loginPage.open();
+    await loginPage.login(SHOPFLOW_USERS.standard.username, SHOPFLOW_USERS.standard.password);
+    await page.waitForURL('**/inventory');
+    await use(page);
+  },
+
+  testData: async ({}, use) => {
+    await use({ user: buildUserPayload(), loginCredentials: buildLoginCredentials() });
   },
 });
 

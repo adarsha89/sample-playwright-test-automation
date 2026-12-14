@@ -6,13 +6,17 @@ if (process.env.CI && env.MUTATION_ENABLED) {
   throw new Error('MUTATION_ENABLED=true is not allowed in CI. Set it to false or unset it.');
 }
 
-// Filter at the UI project level so shared-browser setup/teardown projects still run.
+// Filter at the UI/API project level so shared-browser setup/teardown projects still run.
 const mutationGrep = env.MUTATION_ENABLED ? /@mutation-target/ : undefined;
 const uiProjects = [
   { name: 'chromium', testMatch: 'ui/**/*.spec.ts', grep: mutationGrep, use: { ...devices['Desktop Chrome'] } },
   { name: 'firefox', testMatch: 'ui/**/*.spec.ts', grep: mutationGrep, use: { ...devices['Desktop Firefox'] } },
   { name: 'webkit', testMatch: 'ui/**/*.spec.ts', grep: mutationGrep, use: { ...devices['Desktop Safari'] } },
 ];
+// Only when an API is configured: without it the suite is UI-only and needs no API variables.
+const apiProjects = env.API_BASE_URL
+  ? [{ name: 'api', testMatch: 'api/**/*.spec.ts', grep: mutationGrep, use: { baseURL: env.API_BASE_URL } }]
+  : [];
 
 /**
  * See https://playwright.dev/docs/test-configuration.
@@ -42,5 +46,5 @@ export default defineConfig({
   },
 
   /* Mutation runs omit shared-browser lifecycle projects and use per-worker browsers. */
-  projects: env.MUTATION_ENABLED ? uiProjects : sharedBrowserProjects(uiProjects),
+  projects: [...(env.MUTATION_ENABLED ? uiProjects : sharedBrowserProjects(uiProjects)), ...apiProjects],
 });
